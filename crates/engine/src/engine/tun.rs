@@ -235,11 +235,23 @@ impl Engine {
         let mut slot = self.tun.lock().await;
         slot.close().await;
         let (options, congestion) = vpn_options(&tun)?;
+        let auto_detect = !self.is_android()
+            && lock(&self.tun_config)
+                .as_ref()
+                .is_some_and(|desired| desired.config.auto_detect_interface);
+        let exclusion: Option<Arc<dyn SelfExclusion>> = auto_detect.then(|| {
+            Arc::new(KeepOffDevice {
+                platform: self.shared.platform.clone(),
+                sockets: self.shared.sockets.clone(),
+                tunnel: self.shared.tunnel.clone(),
+                auto_detect: true,
+            }) as Arc<dyn SelfExclusion>
+        });
         let starting = self.begin_tun(
             &options,
             DeviceSource::Adopt(fd),
             congestion,
-            None,
+            exclusion,
             RouteSets::default(),
         );
         slot.admit(starting).await?;

@@ -243,7 +243,7 @@ impl TunDevice {
     /// `:112`). On Linux an address already there is skipped (`tun_linux.go:185`, `:194`). A
     /// failure drops the device, and the interface with the addresses already added
     /// goes with it.
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub fn create(options: &TunOptions) -> io::Result<Self> {
         #[cfg(target_os = "linux")]
         match Self::build(options, true) {
@@ -255,7 +255,7 @@ impl TunDevice {
         Self::build(options, false)
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     #[cfg_attr(
         not(target_os = "linux"),
         allow(unused_variables, reason = "offload is Linux-only")
@@ -350,11 +350,11 @@ impl TunDevice {
         Ok(tun)
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     pub fn create(_options: &TunOptions) -> io::Result<Self> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "the VpnService creates the interface; adopt its descriptor",
+            "the host creates the interface; adopt its descriptor",
         ))
     }
 
@@ -382,9 +382,9 @@ impl TunDevice {
                 tracing::warn!("utun pending-packet limit not set: {err}");
             }
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let (name, index) = (inner.name().unwrap_or_default(), inner.if_index().ok());
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "ios"))]
         let (name, index) = (String::new(), None);
         TunDevice {
             inner: DeviceIo::Tokio(inner),

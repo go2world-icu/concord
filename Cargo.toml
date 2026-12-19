@@ -33,6 +33,7 @@ members = [
     "crates/test-support",
     "bins/desktop",
     "bins/android",
+    "bins/ios",
     "tools/api-bench",
     "tools/bench",
     "xtask",
@@ -345,6 +346,7 @@ quinn = { path = "vendor/quinn" }
 quinn-proto = { path = "vendor/quinn-proto" }
 shadowsocks = { path = "vendor/shadowsocks" }
 mio = { path = "vendor/mio" }
+nix = { path = "vendor/nix" }
 tokio = { path = "vendor/tokio" }
 
 rustls = { path = "vendor/rustls" }
