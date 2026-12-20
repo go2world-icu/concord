@@ -1,7 +1,8 @@
 #![allow(unsafe_code, reason = "the exported C ABI is called by PacketTunnel")]
 
-use std::ffi::{CStr, c_char};
+use std::ffi::{CStr, c_char, c_void};
 use std::net::{IpAddr, SocketAddr};
+use std::os::fd::{FromRawFd, OwnedFd};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
@@ -10,7 +11,7 @@ use concord_api::{Control, ControlOptions, EventBus};
 use concord_common::sync::lock;
 use concord_common::{FlowKey, ProcessInfo, RawSocket};
 use concord_engine::{Engine, EngineConfig};
-use concord_ffi::Hub;
+use concord_ffi::{Deliver, Hub, Receiver, Release};
 use concord_platform::{InterfaceInfo, Platform};
 use concord_rpc::Server;
 use tokio::runtime::{Builder, Runtime};
@@ -47,6 +48,35 @@ struct Core {
     control: Arc<Control>,
     platform: Arc<IosPlatform>,
     _hub: Arc<Hub>,
+}
+
+static NEXT_SESSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+static SESSIONS: OnceLock<Mutex<std::collections::HashMap<u64, (Arc<Hub>, u64)>>> = OnceLock::new();
+
+fn sessions() -> &'static Mutex<std::collections::HashMap<u64, (Arc<Hub>, u64)>> {
+    SESSIONS.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+struct IosReceiver {
+    deliver: Deliver,
+    release: Option<Release>,
+    context: *mut c_void,
+}
+
+unsafe impl Send for IosReceiver {}
+
+impl Receiver for IosReceiver {
+    fn deliver(&mut self, message: Vec<u8>) -> bool {
+        unsafe { (self.deliver)(self.context, message.as_ptr(), message.len()) }
+    }
+}
+
+impl Drop for IosReceiver {
+    fn drop(&mut self) {
+        if let Some(release) = self.release {
+            unsafe { release(self.context) }
+        }
+    }
 }
 
 static CORE: OnceLock<Mutex<Option<Arc<Core>>>> = OnceLock::new();
@@ -94,8 +124,6 @@ fn start() -> std::io::Result<Arc<Core>> {
         eprintln!("[Concord] tracing subscriber unavailable: {error}");
     }
     tracing::info!("[Concord] runtime started workers={workers}");
-    concord_ffi::install(hub.clone());
-    concord_ffi::set_notice(|message| eprintln!("[concord-ffi] {message}"));
     Ok(Arc::new(Core {
         runtime,
         control,
@@ -127,9 +155,13 @@ pub extern "C" fn concord_ios_shutdown() -> i32 {
         let Some(slot) = CORE.get() else {
             return true;
         };
-        let Some(core) = lock(slot).clone() else {
+        let Some(core) = lock(slot).take() else {
             return true;
         };
+        let closed = std::mem::take(&mut *lock(sessions()));
+        for (_, (hub, session)) in closed {
+            hub.close(session);
+        }
         let (done, wait) = mpsc::sync_channel(1);
         let control = core.control.clone();
         core.runtime.spawn(async move {
@@ -243,7 +275,73 @@ pub unsafe extern "C" fn concord_ios_set_dns_servers(servers: *const c_char) -> 
     if updated.unwrap_or(false) { 0 } else { -1 }
 }
 
-pub use concord_ffi::{concord_adopt_fd, concord_close, concord_open_callback, concord_send};
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn concord_ios_open(
+    deliver: Deliver,
+    context: *mut c_void,
+    release: Option<Release>,
+) -> u64 {
+    let receiver = IosReceiver {
+        deliver,
+        context,
+        release,
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        CORE.get()
+            .and_then(|slot| lock(slot).clone())
+            .map_or(0, |core| {
+                let local = core._hub.open(Box::new(receiver));
+                let global = NEXT_SESSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                lock(sessions()).insert(global, (core._hub.clone(), local));
+                global
+            })
+    }))
+    .unwrap_or_default()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn concord_ios_send(session: u64, data: *const u8, len: usize) -> i32 {
+    if len > 0 && (data.is_null() || len > isize::MAX as usize) {
+        return 0;
+    }
+    let message = if len == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(data, len) }
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        i32::from(
+            lock(sessions())
+                .get(&session)
+                .cloned()
+                .is_some_and(|(hub, local)| hub.send(local, message)),
+        )
+    }))
+    .unwrap_or_default()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn concord_ios_close(session: u64) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if let Some((hub, local)) = lock(sessions()).remove(&session) {
+            hub.close(local);
+        }
+    }));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn concord_ios_adopt_fd(fd: i32) -> u64 {
+    if fd < 0 {
+        return 0;
+    }
+    let owned = unsafe { OwnedFd::from_raw_fd(fd) };
+    catch_unwind(AssertUnwindSafe(|| {
+        CORE.get()
+            .and_then(|slot| lock(slot).clone())
+            .map_or(0, |core| core._hub.adopt_fd(owned))
+    }))
+    .unwrap_or_default()
+}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn concord_ios_ready() -> bool {
@@ -334,7 +432,7 @@ mod tests {
             let context = Box::into_raw(Box::new(Sink { replies: sender }));
             // SAFETY: the pointer is retained by the callback and released exactly once by
             // `release`; the function pointers match the C ABI.
-            let id = unsafe { concord_open_callback(deliver, context.cast(), Some(release)) };
+            let id = unsafe { concord_ios_open(deliver, context.cast(), Some(release)) };
             assert_ne!(id, 0);
             Self {
                 id,
@@ -350,7 +448,7 @@ mod tests {
                 self.next
             );
             // SAFETY: the request bytes stay alive for the call and the session is open.
-            let sent = unsafe { concord_send(self.id, request.as_ptr(), request.len()) };
+            let sent = unsafe { concord_ios_send(self.id, request.as_ptr(), request.len()) };
             assert_eq!(sent, 1);
             let reply = self
                 .replies
@@ -364,7 +462,7 @@ mod tests {
 
     impl Drop for Session {
         fn drop(&mut self) {
-            concord_close(self.id);
+            concord_ios_close(self.id);
         }
     }
 
@@ -692,7 +790,7 @@ rules:
         let fd_path = format!("/dev/fd/{raw_fd}");
         let fd_before = std::fs::metadata(&fd_path).unwrap();
         // SAFETY: the descriptor is open and its ownership moves to the core.
-        let handle = concord_adopt_fd(raw_fd);
+        let handle = concord_ios_adopt_fd(raw_fd);
         assert_ne!(handle, 0);
         session.call(
             "tun.start",
