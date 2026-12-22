@@ -6,12 +6,11 @@ target_dir="${CARGO_TARGET_DIR:-$root/target}"
 output="${1:-$root/../libclash/ios/ConcordIOS.xcframework}"
 
 deployment_target="${IPHONEOS_DEPLOYMENT_TARGET:-15.0}"
-min_version="-miphoneos-version-min=$deployment_target"
+base_cflags="${CFLAGS:-}"
+base_cxxflags="${CXXFLAGS:-}"
+base_asmflags="${ASMFLAGS:-}"
 export IPHONEOS_DEPLOYMENT_TARGET="$deployment_target"
 export CMAKE_OSX_DEPLOYMENT_TARGET="$deployment_target"
-export CFLAGS="${CFLAGS:+$CFLAGS }$min_version"
-export CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }$min_version"
-export ASMFLAGS="${ASMFLAGS:+$ASMFLAGS }$min_version"
 
 ca_bundle="${CA_BUNDLE:-cacert-2026-09-25.pem}"
 ca_bundle_sha256="${CA_BUNDLE_SHA256:-a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505}"
@@ -30,10 +29,29 @@ fi
 echo "$ca_bundle_sha256  $ca_file" | shasum -a 256 -c -
 
 cd "$root"
-cargo build --locked --release -p concord-ios --target aarch64-apple-ios
+targets=(aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios)
+for target in "${targets[@]}"; do
+  case "$target" in
+    *-sim|x86_64-apple-ios) min_version="-mios-simulator-version-min=$deployment_target" ;;
+    *) min_version="-miphoneos-version-min=$deployment_target" ;;
+  esac
+  export CFLAGS="${base_cflags:+$base_cflags }$min_version"
+  export CXXFLAGS="${base_cxxflags:+$base_cxxflags }$min_version"
+  export ASMFLAGS="${base_asmflags:+$base_asmflags }$min_version"
+  cargo build --locked --release -p concord-ios --target "$target"
+done
 mkdir -p "$(dirname "$output")"
 rm -rf "$output"
+simulator_dir="$target_dir/ios-simulator"
+mkdir -p "$simulator_dir"
+simulator_lib="$simulator_dir/libconcord_ios.a"
+lipo -create \
+  "$target_dir/aarch64-apple-ios-sim/release/libconcord_ios.a" \
+  "$target_dir/x86_64-apple-ios/release/libconcord_ios.a" \
+  -output "$simulator_lib"
 xcodebuild -create-xcframework \
   -library "$target_dir/aarch64-apple-ios/release/libconcord_ios.a" \
+  -headers "$root/bins/ios/include" \
+  -library "$simulator_lib" \
   -headers "$root/bins/ios/include" \
   -output "$output"
