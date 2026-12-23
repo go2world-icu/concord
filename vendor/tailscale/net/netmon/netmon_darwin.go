@@ -1,6 +1,10 @@
 // Copyright (c) Tailscale Inc & contributors
 // SPDX-License-Identifier: BSD-3-Clause
 
+//go:build darwin && !ios
+
+// Concord: iOS denies the AF_ROUTE raw socket; netmon_polling.go takes over there.
+
 package netmon
 
 import (

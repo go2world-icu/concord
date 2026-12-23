@@ -24,6 +24,8 @@ use crate::tun::{
 #[cfg(unix)]
 use crate::tun::{InheritedTun, TunStartError, vpn_options};
 
+mod inherited_exclusion;
+
 /// What a running TUN is compared by and started from.
 #[derive(Debug, PartialEq)]
 pub(super) struct DesiredTun {
@@ -235,18 +237,7 @@ impl Engine {
         let mut slot = self.tun.lock().await;
         slot.close().await;
         let (options, congestion) = vpn_options(&tun)?;
-        let auto_detect = !self.is_android()
-            && lock(&self.tun_config)
-                .as_ref()
-                .is_some_and(|desired| desired.config.auto_detect_interface);
-        let exclusion: Option<Arc<dyn SelfExclusion>> = auto_detect.then(|| {
-            Arc::new(KeepOffDevice {
-                platform: self.shared.platform.clone(),
-                sockets: self.shared.sockets.clone(),
-                tunnel: self.shared.tunnel.clone(),
-                auto_detect: true,
-            }) as Arc<dyn SelfExclusion>
-        });
+        let exclusion = inherited_exclusion::for_engine(self);
         let starting = self.begin_tun(
             &options,
             DeviceSource::Adopt(fd),

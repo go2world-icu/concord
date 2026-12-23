@@ -4,6 +4,7 @@
 //!
 //! Outside `OUT_DIR`, go writes its module and build caches and its local telemetry files.
 
+mod build_ios;
 mod build_plan;
 
 use std::env;
@@ -47,13 +48,14 @@ fn main() {
     if let Err(why) = build_plan::host_pin(required, given.as_deref()) {
         fail(&why.to_string());
     }
-    let library = cargo.out.join(build_plan::library_name(&cargo.os));
+    let library = cargo.out.join(build_ios::library_name(&cargo.os));
     if let Err(err) = remove(fs::remove_file(&library)) {
         fail(&format!("{}: {err}", library.display()));
     }
     match build(&cargo, required) {
         Ok(built) => {
             println!("cargo:rustc-env=CONCORD_TSNET_LIBRARY={}", built.name);
+            build_ios::emit_link(&cargo.os, &cargo.out);
             if required {
                 // Empty where the build pins nothing, which also overrides a pin the caller set.
                 println!(
@@ -88,6 +90,7 @@ fn watch(cargo: &Cargo) {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=build_plan.rs");
     println!("cargo:rerun-if-changed=go");
+    build_ios::watch(&cargo.os);
     for name in build_plan::watched_variables(&cargo.target) {
         println!("cargo:rerun-if-env-changed={name}");
     }
@@ -102,12 +105,12 @@ fn watch_file(path: &Path) {
 }
 
 fn build(cargo: &Cargo, required: bool) -> Result<Built, Refusal> {
-    let name = build_plan::library_name(&cargo.os);
+    let name = build_ios::library_name(&cargo.os);
     let work = cargo.out.join("work");
     remove(fs::remove_dir_all(&work))?;
     fs::create_dir_all(&work)?;
 
-    let target = build_plan::go_target(&cargo.os, &cargo.arch)
+    let target = build_ios::go_target(&cargo.os, &cargo.arch)
         .ok_or_else(|| Refusal(format!("it is not built for {}", cargo.target)))?;
     let go_name = env::var_os("GO").unwrap_or_else(|| "go".into());
     let go = build_plan::find(Path::new(&go_name), env::var_os("PATH").as_deref())
@@ -115,7 +118,7 @@ fn build(cargo: &Cargo, required: bool) -> Result<Built, Refusal> {
     watch_file(&go);
     let compiler = compiler(cargo, &target)?;
 
-    let environment = build_plan::go_environment(
+    let environment = build_ios::go_environment(
         |name| env::var_os(name),
         &fetch_settings(&go, cargo, &work)?,
         &target,
@@ -149,15 +152,11 @@ fn build(cargo: &Cargo, required: bool) -> Result<Built, Refusal> {
     let tags = fs::read_to_string(cargo.sources.join("omit-tags.txt"))?;
     let tags = tags.split_whitespace().collect::<Vec<_>>().join(" ");
     let staged = work.join(name);
+    let buildmode = build_ios::buildmode(&target);
     run(
         "go build",
         build_plan::go_command(&go, &cargo.sources, &environment)
-            .args([
-                "build",
-                "-buildmode=c-shared",
-                "-trimpath",
-                "-buildvcs=false",
-            ])
+            .args(["build", buildmode.as_str(), "-trimpath", "-buildvcs=false"])
             .args(["-tags", &tags, "-ldflags", "-s -w -buildid=", "-o"])
             .arg(&staged)
             .arg("."),
@@ -172,7 +171,7 @@ fn build(cargo: &Cargo, required: bool) -> Result<Built, Refusal> {
                 .envs(build_plan::TEMPORARY.iter().map(|name| (name, &work))),
         )?;
     }
-    let pin = if build_plan::pins(required, &cargo.os) {
+    let pin = if build_ios::pins(required, &cargo.os) {
         Some(
             Sha256::digest(fs::read(&staged)?)
                 .iter()
@@ -195,6 +194,11 @@ fn remove(result: io::Result<()>) -> io::Result<()> {
 
 fn compiler(cargo: &Cargo, target: &build_plan::GoTarget) -> Result<build_plan::Compiler, Refusal> {
     let variable = build_plan::compiler_variable(&cargo.target);
+    if target.os == "ios" {
+        let compiler = build_ios::compiler(&cargo.target, target)?;
+        watch_file(&compiler.program);
+        return Ok(compiler);
+    }
     let named = env::var_os(&variable).filter(|value| !value.is_empty());
     let minimum = env::var("MACOSX_DEPLOYMENT_TARGET").ok();
     let compiler = build_plan::c_compiler(

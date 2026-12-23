@@ -28,5 +28,8 @@ tracing = { workspace = true, features = ["release_max_level_debug"] }
 log = { workspace = true, features = ["release_max_level_debug"] }
 tracing-subscriber = { workspace = true }
 
+[target.'cfg(target_os = "ios")'.dependencies]
+concord-tsnet = { workspace = true }
+
 [lints]
 workspace = true

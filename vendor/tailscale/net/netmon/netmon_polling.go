@@ -1,7 +1,9 @@
 // Copyright (c) Tailscale Inc & contributors
 // SPDX-License-Identifier: BSD-3-Clause
 
-//go:build (!linux && !freebsd && !windows && !darwin) || android
+//go:build (!linux && !freebsd && !windows && !darwin) || android || ios
+
+// Concord: iOS uses the polling monitor because its sandbox denies the route socket.
 
 package netmon
 

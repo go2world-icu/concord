@@ -1,7 +1,9 @@
 // Copyright (c) Tailscale Inc & contributors
 // SPDX-License-Identifier: BSD-3-Clause
 
-//go:build !windows && !darwin
+//go:build (!windows && !darwin) || ios
+
+// Concord: iOS keeps the portable ten-second interface poll; see netmon_polling.go.
 
 package netmon
 

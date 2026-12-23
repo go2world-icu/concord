@@ -32,13 +32,21 @@ cd "$root"
 targets=(aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios)
 for target in "${targets[@]}"; do
   case "$target" in
-    *-sim|x86_64-apple-ios) min_version="-mios-simulator-version-min=$deployment_target" ;;
-    *) min_version="-miphoneos-version-min=$deployment_target" ;;
+    *-sim|x86_64-apple-ios)
+      sdk=iphonesimulator
+      min_version="-mios-simulator-version-min=$deployment_target"
+      ;;
+    *)
+      sdk=iphoneos
+      min_version="-miphoneos-version-min=$deployment_target"
+      ;;
   esac
+  export SDKROOT="$(xcrun --sdk "$sdk" --show-sdk-path)"
+  export IPHONEOS_DEPLOYMENT_TARGET="$deployment_target"
   export CFLAGS="${base_cflags:+$base_cflags }$min_version"
   export CXXFLAGS="${base_cxxflags:+$base_cxxflags }$min_version"
   export ASMFLAGS="${base_asmflags:+$base_asmflags }$min_version"
-  cargo build --locked --release -p concord-ios --target "$target"
+  CONCORD_TSNET_REQUIRED=1 cargo build --locked --release -p concord-ios --target "$target"
 done
 mkdir -p "$(dirname "$output")"
 rm -rf "$output"

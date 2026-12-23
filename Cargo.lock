@@ -1216,6 +1216,7 @@ dependencies = [
  "concord-ffi",
  "concord-platform",
  "concord-rpc",
+ "concord-tsnet",
  "log",
  "tokio",
  "tokio-util",

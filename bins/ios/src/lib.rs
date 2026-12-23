@@ -201,6 +201,8 @@ pub unsafe extern "C" fn concord_ios_set_interface(name: *const c_char) -> i32 {
         if concord_platform::interface_by_name(name).is_none() {
             return false;
         }
+        #[cfg(target_os = "ios")]
+        concord_tsnet::ios::set_default_interface(name);
         let next: Arc<str> = name.into();
         let changed = {
             let mut selected = lock(&core.platform.physical_interface);

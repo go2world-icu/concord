@@ -2,6 +2,7 @@
     unsafe_code,
     reason = "the Tailscale node is a Go library behind a C ABI, loaded at run time"
 )]
+#![cfg_attr(target_os = "ios", allow(dead_code, reason = "static iOS ABI"))]
 
 //! The Tailscale node runs in a Go library (`go/`, tsnet from sagernet/tailscale) that is only
 //! loaded when a profile has a tailscale node. Packets cross the C ABI in batches: Concord's
@@ -19,6 +20,8 @@ use std::time::Duration;
 use concord_common::{IpVersion, RawSocket};
 
 mod host;
+#[cfg(target_os = "ios")]
+pub mod ios;
 mod rx_ring;
 #[cfg(feature = "test-support")]
 mod test_support;
@@ -59,12 +62,15 @@ const IO_WRITE: i32 = 2;
 pub const LIBRARY_NAME: &str = "libconcord_tsnet.so";
 #[cfg(target_os = "macos")]
 pub const LIBRARY_NAME: &str = "libconcord_tsnet.dylib";
+#[cfg(target_os = "ios")]
+pub const LIBRARY_NAME: &str = "libconcord_tsnet.a";
 #[cfg(windows)]
 pub const LIBRARY_NAME: &str = "concord_tsnet.dll";
 #[cfg(not(any(
     target_os = "linux",
     target_os = "android",
     target_os = "macos",
+    target_os = "ios",
     windows
 )))]
 pub const LIBRARY_NAME: &str = "libconcord_tsnet.so";
@@ -101,7 +107,7 @@ type ControlFn = unsafe extern "C" fn(i64, u64, *const c_char, usize) -> i32;
 type PeerApiFn = unsafe extern "C" fn(i64, i64, *const c_char, usize, *const c_char, usize) -> i32;
 type LinkFn = unsafe extern "C" fn(i64);
 type StopFn = unsafe extern "C" fn(i64);
-type RuntimeBytesFn = extern "C" fn() -> i64;
+type RuntimeBytesFn = unsafe extern "C" fn() -> i64;
 type ReadyFn = unsafe extern "C" fn(i64, i32);
 
 /// The loaded library. A Go runtime cannot be unloaded, so it stays for the life of the process
@@ -160,7 +166,8 @@ fn candidates(elevated: bool) -> Vec<PathBuf> {
 /// Process-wide, even when several nodes share this runtime.
 pub fn runtime_bytes() -> Option<u64> {
     let read = Library::loaded()?.ok()?.runtime_bytes?;
-    read().try_into().ok()
+    // SAFETY: cts_runtime_bytes takes no arguments and returns a process metric.
+    u64::try_from(unsafe { read() }).ok()
 }
 
 impl Library {
@@ -175,6 +182,7 @@ impl Library {
     }
 
     /// Runs once; a library that fails its check is not replaced by another candidate.
+    #[cfg(not(target_os = "ios"))]
     fn load() -> Result<Library, LoadError> {
         let mut causes = Vec::new();
         let elevated = concord_platform::is_setuid_elevated();
@@ -203,6 +211,11 @@ impl Library {
             tracing::warn!("[Tailscale] {err}");
         }
         result
+    }
+
+    #[cfg(target_os = "ios")]
+    fn load() -> Result<Library, LoadError> {
+        Ok(ios::load()?.with_optional_lib(None))
     }
 
     fn bind(lib: &libloading::Library) -> Result<Bound, LoadError> {
