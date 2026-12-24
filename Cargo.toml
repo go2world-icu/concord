@@ -30,15 +30,18 @@ members = [
     "crates/rpc",
     "crates/ipc",
     "crates/ffi",
+    "crates/embed",
     "crates/test-support",
     "bins/desktop",
     "bins/android",
     "bins/ios",
+    "bins/ios-host",
+    "bins/ohos",
     "tools/api-bench",
     "tools/bench",
     "xtask",
 ]
-exclude = ["vendor/boring", "vendor/cpufeatures", "vendor/gotatun", "vendor/h3", "vendor/h3-quinn", "vendor/h2", "vendor/mio", "vendor/nix", "vendor/quinn", "vendor/quinn-proto", "vendor/rustls", "vendor/shadowsocks", "vendor/tokio", "vendor/tun-rs"]
+exclude = ["vendor/boring", "vendor/cpufeatures", "vendor/gotatun", "vendor/h3", "vendor/h3-quinn", "vendor/h2", "vendor/mio", "vendor/quinn", "vendor/quinn-proto", "vendor/rustls", "vendor/shadowsocks", "vendor/tokio", "vendor/tun-rs"]
 
 [workspace.package]
 version = "0.1.0"
@@ -71,13 +74,14 @@ concord-inbound = { path = "crates/inbound" }
 concord-mesh = { path = "crates/mesh" }
 concord-netstack = { path = "crates/netstack" }
 concord-tun = { path = "crates/tun" }
-concord-engine = { path = "crates/engine" }
+concord-engine = { path = "crates/engine", default-features = false }
 concord-proto = { path = "crates/proto" }
 concord-api = { path = "crates/api" }
 concord-controller = { path = "crates/controller" }
 concord-rpc = { path = "crates/rpc" }
 concord-ipc = { path = "crates/ipc" }
 concord-ffi = { path = "crates/ffi" }
+concord-embed = { path = "crates/embed" }
 concord-test-support = { path = "crates/test-support" }
 
 # Runtime. tokio >= 1.54.1 fixes a timer race that caused a use-after-free
@@ -346,7 +350,6 @@ quinn = { path = "vendor/quinn" }
 quinn-proto = { path = "vendor/quinn-proto" }
 shadowsocks = { path = "vendor/shadowsocks" }
 mio = { path = "vendor/mio" }
-nix = { path = "vendor/nix" }
 tokio = { path = "vendor/tokio" }
 
 rustls = { path = "vendor/rustls" }

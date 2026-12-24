@@ -40,15 +40,15 @@ impl Tools {
 
 #[test]
 fn ios_targets_and_static_archive_are_selected() {
-    let arm = build_ios::go_target("ios", "aarch64").unwrap();
+    let arm = build_ios::go_target("ios", "", "aarch64").unwrap();
     assert_eq!((arm.os, arm.arch, arm.arm), ("ios", "arm64", None));
-    let sim = build_ios::go_target("ios", "x86_64").unwrap();
+    let sim = build_ios::go_target("ios", "sim", "x86_64").unwrap();
     assert_eq!((sim.os, sim.arch, sim.arm), ("ios", "amd64", None));
-    assert!(build_ios::go_target("ios", "arm").is_none());
+    assert!(build_ios::go_target("ios", "", "arm").is_none());
     assert_eq!(build_ios::library_name("ios"), "libconcord_tsnet.a");
     assert_eq!(build_ios::buildmode(&arm), "-buildmode=c-archive");
     assert_eq!(
-        build_ios::buildmode(&build_plan::go_target("macos", "aarch64").unwrap()),
+        build_ios::buildmode(&build_plan::go_target("macos", "", "aarch64").unwrap()),
         "-buildmode=c-shared"
     );
     assert!(!build_ios::pins(true, "ios"));
@@ -60,7 +60,7 @@ fn ios_compiler_uses_the_sdk_and_simulator_target() {
     let tools = Tools::with_clang();
     let clang = tools.clang();
     let device = build_ios::c_compiler(
-        &build_ios::go_target("ios", "aarch64").unwrap(),
+        &build_ios::go_target("ios", "", "aarch64").unwrap(),
         "",
         Some("15.0"),
         "/iPhoneOS.sdk",
@@ -77,7 +77,7 @@ fn ios_compiler_uses_the_sdk_and_simulator_target() {
         Some("-target arm64-apple-ios15.0 -isysroot /iPhoneOS.sdk")
     );
     let sim = build_ios::c_compiler(
-        &build_ios::go_target("ios", "aarch64").unwrap(),
+        &build_ios::go_target("ios", "sim", "aarch64").unwrap(),
         "sim",
         Some("15.0"),
         "/iPhoneSimulator.sdk",
@@ -89,7 +89,7 @@ fn ios_compiler_uses_the_sdk_and_simulator_target() {
         format!("{clang} -target arm64-apple-ios15.0-simulator -isysroot /iPhoneSimulator.sdk")
     );
     let intel = build_ios::c_compiler(
-        &build_ios::go_target("ios", "x86_64").unwrap(),
+        &build_ios::go_target("ios", "sim", "x86_64").unwrap(),
         "",
         Some("15.0"),
         "/iPhoneSimulator.sdk",

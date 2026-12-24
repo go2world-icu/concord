@@ -1,0 +1,38 @@
+[package]
+name = "concord-ios-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Concord as an iOS Packet Tunnel library"
+repository.workspace = true
+
+[lib]
+name = "concord_ios_host"
+crate-type = ["staticlib", "rlib"]
+doctest = false
+
+[dependencies]
+concord-api = { workspace = true }
+concord-controller = { workspace = true }
+concord-engine = { workspace = true }
+concord-ffi = { workspace = true }
+concord-platform = { workspace = true }
+concord-rpc = { workspace = true }
+concord-common = { workspace = true }
+async-trait = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
+tokio-util = { workspace = true }
+tracing = { workspace = true, features = ["release_max_level_debug"] }
+log = { workspace = true, features = ["release_max_level_debug"] }
+tracing-subscriber = { workspace = true }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+concord-tsnet = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

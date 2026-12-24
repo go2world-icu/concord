@@ -16,9 +16,9 @@ pub fn library_name(os: &str) -> &'static str {
     }
 }
 
-pub fn go_target(os: &str, arch: &str) -> Option<GoTarget> {
+pub fn go_target(os: &str, env: &str, arch: &str) -> Option<GoTarget> {
     if os != "ios" {
-        return build_plan::go_target(os, arch);
+        return build_plan::go_target(os, env, arch);
     }
     let arch = match arch {
         "aarch64" => "arm64",
