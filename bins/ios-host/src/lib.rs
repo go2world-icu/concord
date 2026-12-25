@@ -51,9 +51,10 @@ struct Core {
 }
 
 static NEXT_SESSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-static SESSIONS: OnceLock<Mutex<std::collections::HashMap<u64, (Arc<Hub>, u64)>>> = OnceLock::new();
+type Sessions = Mutex<std::collections::HashMap<u64, (Arc<Hub>, u64)>>;
+static SESSIONS: OnceLock<Sessions> = OnceLock::new();
 
-fn sessions() -> &'static Mutex<std::collections::HashMap<u64, (Arc<Hub>, u64)>> {
+fn sessions() -> &'static Sessions {
     SESSIONS.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
 }
 
@@ -63,10 +64,12 @@ struct IosReceiver {
     context: *mut c_void,
 }
 
+// SAFETY: open requires thread-safe callbacks and a context valid across worker threads.
 unsafe impl Send for IosReceiver {}
 
 impl Receiver for IosReceiver {
     fn deliver(&mut self, message: Vec<u8>) -> bool {
+        // SAFETY: the receiver retains the context and message outlives this synchronous call.
         unsafe { (self.deliver)(self.context, message.as_ptr(), message.len()) }
     }
 }
@@ -74,6 +77,7 @@ impl Receiver for IosReceiver {
 impl Drop for IosReceiver {
     fn drop(&mut self) {
         if let Some(release) = self.release {
+            // SAFETY: drop runs once, after the last delivery to this receiver.
             unsafe { release(self.context) }
         }
     }
@@ -277,6 +281,10 @@ pub unsafe extern "C" fn concord_ios_set_dns_servers(servers: *const c_char) -> 
     if updated.unwrap_or(false) { 0 } else { -1 }
 }
 
+/// # Safety
+/// Callbacks must work on any thread and must not unwind. Delivery borrows the
+/// bytes only during the call. Keep the context valid until release, which can
+/// run even on open failure, or for the receiver's lifetime if release is absent.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn concord_ios_open(
     deliver: Deliver,
@@ -301,6 +309,9 @@ pub unsafe extern "C" fn concord_ios_open(
     .unwrap_or_default()
 }
 
+/// # Safety
+/// For nonzero length, data must point to len initialized bytes in one
+/// allocation that remain readable and unmodified until this call returns.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn concord_ios_send(session: u64, data: *const u8, len: usize) -> i32 {
     if len > 0 && (data.is_null() || len > isize::MAX as usize) {
@@ -309,6 +320,7 @@ pub unsafe extern "C" fn concord_ios_send(session: u64, data: *const u8, len: us
     let message = if len == 0 {
         &[]
     } else {
+        // SAFETY: the caller guarantees the borrowed buffer and the length was checked above.
         unsafe { std::slice::from_raw_parts(data, len) }
     };
     catch_unwind(AssertUnwindSafe(|| {
@@ -331,11 +343,14 @@ pub extern "C" fn concord_ios_close(session: u64) {
     }));
 }
 
+/// # Safety
+/// A nonnegative fd must be open. The caller transfers ownership even on failure.
 #[unsafe(no_mangle)]
-pub extern "C" fn concord_ios_adopt_fd(fd: i32) -> u64 {
+pub unsafe extern "C" fn concord_ios_adopt_fd(fd: i32) -> u64 {
     if fd < 0 {
         return 0;
     }
+    // SAFETY: the caller transferred an open descriptor and will no longer close it.
     let owned = unsafe { OwnedFd::from_raw_fd(fd) };
     catch_unwind(AssertUnwindSafe(|| {
         CORE.get()
@@ -801,7 +816,7 @@ rules:
         let fd_path = format!("/dev/fd/{raw_fd}");
         let fd_before = std::fs::metadata(&fd_path).unwrap();
         // SAFETY: the descriptor is open and its ownership moves to the core.
-        let handle = concord_ios_adopt_fd(raw_fd);
+        let handle = unsafe { concord_ios_adopt_fd(raw_fd) };
         assert_ne!(handle, 0);
         session.call(
             "tun.start",
