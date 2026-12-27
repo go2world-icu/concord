@@ -96,9 +96,11 @@ fn start() -> std::io::Result<Arc<Core>> {
     let entered = runtime.enter();
     let bus = EventBus::new();
     let platform = Arc::new(IosPlatform::default());
+    let mut host = HostProfile::ios();
+    host.mitm = true;
     let engine = Engine::new(EngineConfig {
         sink: bus.clone(),
-        host: HostProfile::ios(),
+        host,
         platform: platform.clone(),
     });
     let control = Control::new(
@@ -501,6 +503,10 @@ dns:
 tun:
   enable: false
   auto-detect-interface: true
+mitm:
+  enable: true
+  hostname:
+    - example.test
 rules:
   - MATCH,DIRECT
 "#
@@ -790,10 +796,12 @@ rules:
         assert_eq!(set_interface(&missing_interface), -1);
         assert_eq!(set_dns_servers(&dns_servers), 0);
         assert_eq!(set_dns_servers(&bad_dns_servers), -1);
-        session.call(
+        let hello = session.call(
             "core.hello",
             r#"{"protocol":{"min":1,"max":1},"client":{"name":"host-test","version":"0"}}"#,
         );
+        let hello: serde_json::Value = serde_json::from_str(&hello).unwrap();
+        assert_eq!(hello["result"]["features"]["mitm"].as_bool(), Some(true));
         session.call(
             "core.init",
             &format!(r#"{{"home":"{}"}}"#, home.0.display()),
@@ -807,6 +815,8 @@ rules:
         });
         session.call("config.apply", &recipe.to_string());
         session.call("engine.start", "{}");
+        let certificate = session.call("mitm.generateCertificate", "{}");
+        assert!(certificate.contains("BEGIN CERTIFICATE"));
         assert!(wait_port(dns_listen, true), "dns.listen did not open");
 
         let (device, peer) = UnixDatagram::pair().unwrap();

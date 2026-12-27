@@ -27,6 +27,12 @@ if [[ ! -s "$ca_file" ]]; then
   curl -fsSL --retry 3 -o "$ca_file" "https://curl.se/ca/$ca_bundle"
 fi
 echo "$ca_bundle_sha256  $ca_file" | shasum -a 256 -c -
+certificate_count="$(grep -c '^-----BEGIN CERTIFICATE-----$' "$ca_file" || true)"
+if [[ "$certificate_count" -lt 1 ]]; then
+  echo "CA bundle $ca_file contains no PEM certificates" >&2
+  exit 1
+fi
+echo "CA bundle: $certificate_count certificates"
 
 cd "$root"
 targets=(aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios)
