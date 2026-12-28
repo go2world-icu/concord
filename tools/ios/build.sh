@@ -35,37 +35,17 @@ fi
 echo "CA bundle: $certificate_count certificates"
 
 cd "$root"
-targets=(aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios)
-for target in "${targets[@]}"; do
-  case "$target" in
-    *-sim|x86_64-apple-ios)
-      sdk=iphonesimulator
-      min_version="-mios-simulator-version-min=$deployment_target"
-      ;;
-    *)
-      sdk=iphoneos
-      min_version="-miphoneos-version-min=$deployment_target"
-      ;;
-  esac
-  export SDKROOT="$(xcrun --sdk "$sdk" --show-sdk-path)"
-  export IPHONEOS_DEPLOYMENT_TARGET="$deployment_target"
-  export CFLAGS="${base_cflags:+$base_cflags }$min_version"
-  export CXXFLAGS="${base_cxxflags:+$base_cxxflags }$min_version"
-  export ASMFLAGS="${base_asmflags:+$base_asmflags }$min_version"
-  CONCORD_TSNET_REQUIRED=1 cargo build --locked --release -p concord-ios-host --target "$target"
-done
+target=aarch64-apple-ios
+export SDKROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
+export IPHONEOS_DEPLOYMENT_TARGET="$deployment_target"
+min_version="-miphoneos-version-min=$deployment_target"
+export CFLAGS="${base_cflags:+$base_cflags }$min_version"
+export CXXFLAGS="${base_cxxflags:+$base_cxxflags }$min_version"
+export ASMFLAGS="${base_asmflags:+$base_asmflags }$min_version"
+CONCORD_TSNET_REQUIRED=1 cargo build --locked --release -p concord-ios-host --target "$target"
 mkdir -p "$(dirname "$output")"
 rm -rf "$output"
-simulator_dir="$target_dir/ios-simulator"
-mkdir -p "$simulator_dir"
-simulator_lib="$simulator_dir/libconcord_ios_host.a"
-lipo -create \
-  "$target_dir/aarch64-apple-ios-sim/release/libconcord_ios_host.a" \
-  "$target_dir/x86_64-apple-ios/release/libconcord_ios_host.a" \
-  -output "$simulator_lib"
 xcodebuild -create-xcframework \
-  -library "$target_dir/aarch64-apple-ios/release/libconcord_ios_host.a" \
-  -headers "$root/bins/ios-host/include" \
-  -library "$simulator_lib" \
+  -library "$target_dir/$target/release/libconcord_ios_host.a" \
   -headers "$root/bins/ios-host/include" \
   -output "$output"
